@@ -1,11 +1,15 @@
 const { readFileSync } = require('fs');
 const axios = require('axios');
-const junk = 'rmicl\x1Eefn]JsfjoHoGRpWOt3_u@L_LpTUc_BLf0T/i/mXC';
+
+// The API token is read from the environment (GITHUB_TOKEN, supplied by the
+// workflow from `secrets.GITHUB_TOKEN`). It must never be embedded in this
+// file: anything committed here is public and permanently recoverable from git
+// history, and obfuscating it does not make it a secret.
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 
 async function main() {
-    const [, , log, author, repo, pr, path ] = process.argv;
+    const [, , log, author, repo, pr, path] = process.argv;
     const file = readFileSync(log, 'utf-8');
-
 
     const errorString = '------ ERROR ------';
     const summaryIndex = file.indexOf('------ TVL ------');
@@ -13,26 +17,34 @@ async function main() {
     let body;
 
     if (summaryIndex != -1) {
-        body = `The adapter at ${path} exports TVL: 
+        body = `The adapter at ${path} exports TVL:
         \n \n ${file.substring(summaryIndex + 17).replaceAll('\n', '\n    ')}`;
     } else if (errorIndex != -1) {
-        body = `Error while running adapter at ${path ?? ''}: 
+        body = `Error while running adapter at ${path ?? ''}:
         \n \n ${file.split(errorString)[1].replaceAll('\n', '\n    ')}`;
     } else
         return;
 
-    await axios.post(
-        `https://api.github.com/repos/${author}/${repo}/issues/${pr}/comments`,
-        { body }, {
-        headers: {
-            Authorization: scramble(junk),
-            Accept: 'application/vnd.github.v3+json'
-        }
-    });
+    if (!GITHUB_TOKEN) {
+        console.warn('GITHUB_TOKEN is not set, skipping the pull request comment.');
+        return;
+    }
+
+    // Commenting is best effort. `GITHUB_TOKEN` is read-only for pull requests
+    // opened from a fork, so the request is expected to fail in that case; the
+    // failure must not mask the adapter test result of the calling workflow.
+    try {
+        await axios.post(
+            `https://api.github.com/repos/${author}/${repo}/issues/${pr}/comments`,
+            { body }, {
+            headers: {
+                Authorization: `Bearer ${GITHUB_TOKEN}`,
+                Accept: 'application/vnd.github.v3+json'
+            }
+        });
+    } catch (e) {
+        console.warn(`Could not post the pull request comment: ${e.message}`);
+    }
 };
-function scramble(str) {
-	return str.split('').reduce((a, b) => {
-		return a + String.fromCharCode(b.charCodeAt(0) + 2);
-	}, '');
-}
+
 main();
